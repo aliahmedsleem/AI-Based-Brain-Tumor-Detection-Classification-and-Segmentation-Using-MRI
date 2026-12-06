@@ -444,3 +444,32 @@ def classify_study_slice(study_id: str, index: int = Query(..., ge=0),
             raise HTTPException(status_code=404, detail="Study session expired")
         item["linked_classification"] = result
     return result
+
+
+@app.get("/api/ai/classifier-performance")
+def classifier_performance():
+    import json
+    import hashlib
+    from app.classification import configured_classifier
+    path = configured_classifier()
+    if not path or not path.is_file():
+        return {"available": False, "reason": "Classifier checkpoint not configured"}
+    metrics_path = path.with_suffix(".metrics.json")
+    history_path = path.with_suffix(".history.json")
+    if not metrics_path.is_file() or not history_path.is_file():
+        return {"available": False, "reason": "Training metrics or history not available"}
+    try:
+        if max(metrics_path.stat().st_size, history_path.stat().st_size) > 2 * 1024 * 1024:
+            raise ValueError("Metrics file too large")
+        metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        history = json.loads(history_path.read_text(encoding="utf-8"))
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if metrics.get("checkpoint_sha256") != digest:
+            return {"available": False, "reason": "Metrics do not match configured checkpoint"}
+        if not isinstance(history, list) or not history or not isinstance(metrics.get("per_class"), dict):
+            raise ValueError("Invalid metrics structure")
+        return {"available": True, "metrics": metrics, "history": history,
+                "clinical_validated": False}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {"available": False, "reason": "Unable to verify local training artifacts"}
