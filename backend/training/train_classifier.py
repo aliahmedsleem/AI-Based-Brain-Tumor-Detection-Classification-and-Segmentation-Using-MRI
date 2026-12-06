@@ -1,0 +1,124 @@
+"""Train a research-only 2D MRI classifier from a patient-level CSV manifest."""
+import argparse
+import csv
+from pathlib import Path
+import random
+
+import torch
+from torch import nn
+from torch.utils.data import Dataset, DataLoader
+from torchvision import models, transforms
+from PIL import Image
+
+CLASSES = ("glioma", "meningioma", "no_tumor", "pituitary")
+SPLITS = ("train", "validation", "test")
+
+
+def read_manifest(path):
+    path = Path(path)
+    groups = {s: [] for s in SPLITS}
+    patients = {}
+    files = set()
+    for row in csv.DictReader(path.open(encoding="utf-8-sig", newline="")):
+        patient = row["patient_id"].strip()
+        split = row["split"].strip()
+        label = row["label"].strip()
+        image = (path.parent / row["path"]).resolve()
+        if not patient or split not in SPLITS or label not in CLASSES:
+            raise ValueError("Invalid patient, split or class")
+        if patient in patients and patients[patient] != split:
+            raise ValueError("Patient leakage across splits")
+        if image in files or not image.is_file():
+            raise ValueError(f"Duplicate or missing image: {image}")
+        patients[patient] = split
+        files.add(image)
+        groups[split].append((image, CLASSES.index(label)))
+    for split, rows in groups.items():
+        if set(y for _, y in rows) != set(range(len(CLASSES))):
+            raise ValueError(f"All four classes required in {split}")
+    return groups
+
+
+def transform():
+    return transforms.Compose([
+        transforms.Resize((224, 224)),
+        transforms.ToTensor(),
+        transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
+    ])
+
+
+class MRIImages(Dataset):
+    def __init__(self, rows):
+        self.rows = rows
+        self.transform = transform()
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, index):
+        path, label = self.rows[index]
+        with Image.open(path) as image:
+            return self.transform(image.convert("RGB")), label
+
+
+def build_model(pretrained=False):
+    model = models.efficientnet_b0(weights=models.EfficientNet_B0_Weights.DEFAULT if pretrained else None)
+    model.classifier[1] = nn.Linear(model.classifier[1].in_features, len(CLASSES))
+    return model
+
+
+def evaluate(model, loader, device):
+    matrix = torch.zeros(4, 4, dtype=torch.long)
+    model.eval()
+    with torch.inference_mode():
+        for images, labels in loader:
+            predictions = model(images.to(device)).argmax(1).cpu()
+            matrix += torch.bincount(labels * 4 + predictions, minlength=16).reshape(4, 4)
+    tp = matrix.diag().float()
+    f1 = 2 * tp / (matrix.sum(0) + matrix.sum(1)).clamp_min(1)
+    return float(f1.mean()), matrix.tolist()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--manifest", required=True)
+    parser.add_argument("--output", required=True)
+    parser.add_argument("--epochs", type=int, default=15)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--pretrained", action="store_true")
+    args = parser.parse_args()
+    if args.epochs < 1 or args.batch_size < 1:
+        parser.error("epochs and batch size must be positive")
+    random.seed(42)
+    torch.manual_seed(42)
+    groups = read_manifest(args.manifest)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    loaders = {s: DataLoader(MRIImages(rows), batch_size=args.batch_size, shuffle=s == "train") for s, rows in groups.items()}
+    model = build_model(args.pretrained).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
+    counts = torch.bincount(torch.tensor([y for _, y in groups["train"]]), minlength=4).float()
+    criterion = nn.CrossEntropyLoss(weight=(counts.sum() / (4 * counts)).to(device))
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    best = -1.0
+    for epoch in range(args.epochs):
+        model.train()
+        for images, labels in loaders["train"]:
+            optimizer.zero_grad()
+            loss = criterion(model(images.to(device)), labels.to(device))
+            loss.backward()
+            optimizer.step()
+        score, matrix = evaluate(model, loaders["validation"], device)
+        print(f"Epoch {epoch+1}: validation macro F1={score:.4f}", flush=True)
+        if score > best:
+            best = score
+            torch.save({"task": "mri_2d_four_class", "classes": list(CLASSES),
+                        "state_dict": model.state_dict(), "validation_macro_f1": best}, output)
+    checkpoint = torch.load(output, map_location=device, weights_only=True)
+    model.load_state_dict(checkpoint["state_dict"])
+    score, matrix = evaluate(model, loaders["test"], device)
+    print({"test_macro_f1": score, "confusion_matrix": matrix, "classes": CLASSES})
+
+
+if __name__ == "__main__":
+    main()
