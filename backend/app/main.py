@@ -396,3 +396,22 @@ async def localize_registered_atlas(
             return result
         except (OSError, EOFError, ValueError, nib.filebasedimages.ImageFileError) as exc:
             raise HTTPException(status_code=422, detail="Invalid atlas data or label definitions") from exc
+
+
+@app.post("/api/ai/classify-image")
+async def classify_mri_image(file: UploadFile = File(...), mri_confirmed: bool = Query(default=False)):
+    """Separate image-level research classifier; never infer a 3D study diagnosis."""
+    from app.classification import classify_image
+    from starlette.concurrency import run_in_threadpool
+    from PIL import UnidentifiedImageError, Image
+    if not mri_confirmed:
+        raise HTTPException(status_code=422, detail="Confirm that the image is an appropriate MRI input")
+    payload = await file.read(10 * 1024 * 1024 + 1)
+    if len(payload) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Image exceeds 10 MiB")
+    try:
+        return await run_in_threadpool(classify_image, payload)
+    except (UnidentifiedImageError, Image.DecompressionBombError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid image or incompatible classifier configuration") from exc
+    except (RuntimeError, ImportError) as exc:
+        raise HTTPException(status_code=503, detail="Research classifier unavailable; check local weights and dependencies") from exc
