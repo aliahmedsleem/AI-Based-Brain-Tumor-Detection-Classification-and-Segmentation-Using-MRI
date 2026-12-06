@@ -9,7 +9,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r backend/requirements.txt
-      - run: python -m compileall -q backend/app
+      - run: pip install pytest httpx scipy
+      - run: python -m compileall -q backend/app backend/training
+      - run: python -m pytest -q
+        working-directory: backend
   frontend:
     runs-on: ubuntu-latest
     steps:
