@@ -116,6 +116,10 @@ function App() {
   const [studyLabel, setStudyLabel] = useState('')
   const [studyNote, setStudyNote] = useState('')
   const [reportData, setReportData] = useState<any>(null)
+  const [sliceClassBusy, setSliceClassBusy] = useState(false)
+  const [sliceClassError, setSliceClassError] = useState('')
+  const [sliceClassResult, setSliceClassResult] = useState<any>(null)
+  const [sliceClassConfirmed, setSliceClassConfirmed] = useState(false)
   const [reportBusy, setReportBusy] = useState(false)
   const [reportError, setReportError] = useState('')
   const [referenceFile, setReferenceFile] = useState<File | null>(null)
@@ -141,8 +145,27 @@ function App() {
     setViews(previous => ({ ...previous, [plane]: { ...previous[plane], ...patch } }))
   }
 
+  async function classifyActiveSlice() {
+    if (!result || !sliceClassConfirmed || sliceClassBusy) return
+    setSliceClassBusy(true)
+    setSliceClassError('')
+    setSliceClassResult(null)
+    setReportData(null)
+    try {
+      const response = await fetch(`/api/studies/${encodeURIComponent(result.study_id)}/ai/classify-slice?index=${result.slice_indices.axial}&research_confirmed=true`, {method: 'POST'})
+      setSliceClassResult(await parseApiResponse(response, 'Slice classification failed'))
+    } catch (err) {
+      setSliceClassError(err instanceof Error ? err.message : 'Slice classification failed')
+    } finally {
+      setSliceClassBusy(false)
+    }
+  }
+
   async function inspect() {
-    if (!file) return
+    if (!file || sliceClassBusy) return
+    setSliceClassResult(null)
+    setSliceClassError('')
+    setSliceClassConfirmed(false)
     Object.values(sliceRequests.current).forEach(controller => controller?.abort())
     setBusy(true)
     setError('')
@@ -430,6 +453,13 @@ function App() {
               <p><b>Predicted tumor type:</b> {reportData.ai_findings.tumor_type}</p>
               <p className="report-footnote">{reportData.ai_findings.interpretation} Specialist review is required.</p>
             </section> : <p>AI findings unavailable. Update the backend and regenerate the report.</p>}
+            <h4>Linked axial classification (experimental)</h4>
+            {reportData.linked_classification ? <section>
+              <p>Axial slice: {reportData.linked_classification.axial_slice_index + 1}</p>
+              <p>Predicted image class: {classNames[reportData.linked_classification.predicted_class] || 'Unknown'}</p>
+              <dl className="report-details">{Object.entries(reportData.linked_classification.class_scores as Record<string, number>).map(([label, score]) => <div key={label}><dt>{classNames[label] || label}</dt><dd>{(score * 100).toFixed(2)}%</dd></div>)}</dl>
+              <p className="report-warning">Uncalibrated scores. FLAIR slice domain compatibility is not validated; excluded from the combined conclusion.</p>
+            </section> : <p>No linked classification performed.</p>}
             <div className="report-stats">
               <div><span>Estimated mask volume</span><strong>{reportData.estimated_mask_volume_ml.toFixed(3)} mL</strong></div>
               <div><span>Segmented voxels</span><strong>{reportData.segmented_voxels.toLocaleString()}</strong></div>
@@ -575,6 +605,14 @@ function App() {
                   <button className="secondary" onClick={exportMask}>Export Segmentation Mask (.nii.gz)</button>
                 </div>
               </div>}
+            </div>
+            <div className="preprocess-panel">
+              <h3>Experimental axial classification</h3>
+              <p>Current axial slice: {result.slice_indices.axial + 1}. Compatibility with the classifier training domain is not established.</p>
+              <label><input type="checkbox" checked={sliceClassConfirmed} disabled={sliceClassBusy} onChange={e => setSliceClassConfirmed(e.target.checked)}/> I understand this is an experimental image-level prediction.</label>
+              <div><button className="secondary" disabled={!sliceClassConfirmed || sliceClassBusy || busy || segmentBusy} onClick={classifyActiveSlice}>{sliceClassBusy ? 'Classifying…' : 'Classify Current Axial Slice'}</button></div>
+              {sliceClassError && <p role="alert">{sliceClassError}</p>}
+              {sliceClassResult?.study_id === result.study_id && <p>Slice {sliceClassResult.axial_slice_index + 1}: {classNames[sliceClassResult.predicted_class] || 'Unknown'} — experimental only.</p>}
             </div>
             <div className="preprocess-panel">
               <h3>Research preprocessing</h3>
