@@ -237,10 +237,12 @@ def segmentation_report(study_id: str):
         raise HTTPException(status_code=409, detail="Run research segmentation before requesting a report")
     voxel_volume = float(np.prod(item["spacing"]))
     from app.decision_engine import summarize_findings
-    findings = summarize_findings(int(np.count_nonzero(mask)))
+    classification = item.get("linked_classification")
+    findings = summarize_findings(int(np.count_nonzero(mask)), classification["predicted_class"] if classification and classification.get("domain_validated") else None, same_study_verified=bool(classification and classification.get("domain_validated")))
     return {
         "ai_findings": findings,
-        "schema_version": "1.2", "study_id": study_id,
+        "schema_version": "1.3", "study_id": study_id,
+        "linked_classification": classification,
         "source_filename": item.get("source_filename"),
         "filename_modality": item.get("source_modality"),
         "modality_verification": "filename_suffix_only" if item.get("source_modality") else "user_attestation_only",
@@ -412,3 +414,29 @@ async def classify_mri_image(file: UploadFile = File(...), mri_confirmed: bool =
         raise HTTPException(status_code=422, detail="Invalid image or incompatible classifier configuration") from exc
     except (RuntimeError, ImportError) as exc:
         raise HTTPException(status_code=503, detail="Research classifier unavailable; check local weights and dependencies") from exc
+
+
+@app.post("/api/studies/{study_id}/ai/classify-slice")
+def classify_study_slice(study_id: str, index: int = Query(..., ge=0),
+                         research_confirmed: bool = Query(default=False)):
+    """Classify a slice derived from the active volume, not an unrelated upload."""
+    import numpy as np
+    from app.classification import classify_image
+    if not research_confirmed:
+        raise HTTPException(status_code=422, detail="Confirm experimental slice classification; domain compatibility is not established")
+    item = _get_session(study_id)
+    if index >= item["volume"].shape[2]:
+        raise HTTPException(status_code=422, detail="Axial slice index out of range")
+    encoded = preview_image(item["volume"], 2, index, item["lower"], item["upper"])
+    payload = base64.b64decode(encoded.split(",", 1)[1])
+    try:
+        result = classify_image(payload)
+    except (RuntimeError, ValueError, ImportError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Slice classifier unavailable") from exc
+    result.update(study_id=study_id, axial_slice_index=index,
+                  source="active_volume_axial_preview", domain_validated=False)
+    with _cache_lock:
+        if _cache.get(study_id) is not item:
+            raise HTTPException(status_code=404, detail="Study session expired")
+        item["linked_classification"] = result
+    return result
