@@ -473,3 +473,9 @@ def classifier_performance():
                 "clinical_validated": False}
     except (OSError, ValueError, TypeError, AttributeError):
         return {"available": False, "reason": "Unable to verify local training artifacts"}
+
+
+@app.get("/api/ai/models")
+def list_models():
+    from app.model_registry import inventory
+    return inventory()
