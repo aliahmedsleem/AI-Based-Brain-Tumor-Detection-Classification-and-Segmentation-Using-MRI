@@ -528,13 +528,13 @@ function App() {
             {atlasResult && <p role="status">Atlas coverage: {(atlasResult.coverage_fraction * 100).toFixed(1)}%. {atlasResult.lobes.map((region:any) => `${region.hemisphere} ${region.lobe}: ${(region.fraction_of_predicted_mask * 100).toFixed(1)}%`).join(' · ') || 'No mapped regions above reporting cutoff'}. Requires specialist confirmation.</p>}
           </div>
           {reportError && <p className="error" role="alert">{reportError}</p>}
-          {reportData && <article className="report-document">
+          {reportData && <article className="report-document clinical-research-print">
             <div className="report-topline"><Brain size={30}/><div><strong>NeuroScope AI</strong><span>Experimental MRI Research Report</span></div></div>
-            <h3>Whole-Tumor Segmentation Summary</h3>
+            <h3>Brain MRI — Research Analysis</h3>
             <p className="report-warning"><b>RESEARCH USE ONLY.</b> Not for clinical diagnosis, treatment planning, or patient management.</p>
             <h3>AI Findings</h3>
             {reportData.ai_findings ? <section>
-              <p><b>Analysis result:</b> {reportData.ai_findings.summary}</p>
+              <div className="report-finding"><span>Experimental analysis result</span><strong>{reportData.ai_findings.summary}</strong></div>
               <p><b>Predicted tumor type:</b> {reportData.ai_findings.tumor_type}</p>
               <p className="report-footnote">{reportData.ai_findings.interpretation} Specialist review is required.</p>
             </section> : <p>AI findings unavailable. Update the backend and regenerate the report.</p>}
@@ -566,7 +566,7 @@ function App() {
               <div><span>Centroid (voxel coordinates)</span><strong>{reportData.mask_geometry.centroid_voxel?.join(', ') || 'Not available'}</strong></div>
               <div><span>World centroid (RAS, mm)</span><strong>{reportData.mask_geometry.centroid_world_ras_mm?.join(', ') || 'Not available'}</strong></div>
             </div>
-            <p><b>Anatomical region:</b> Not determined. Requires atlas registration and specialist assessment.</p>
+            <p><b>Anatomical region:</b> {reportData.anatomical_localization?.dominant_lobe ? `${reportData.anatomical_localization.dominant_lobe.hemisphere} ${reportData.anatomical_localization.dominant_lobe.lobe} (atlas estimate)` : "Not determined — requires atlas registration and specialist assessment."}</p>
             <p><b>Hemisphere:</b> {reportData.mask_geometry.hemisphere}</p>
             <p className="report-footnote">Bounding-box extent is not a clinical maximum diameter. Scanner/world coordinates do not independently establish a brain lobe or laterality.</p>
             <h4>Atlas-Estimated Anatomical Location</h4>
@@ -585,7 +585,7 @@ function App() {
             </p> : <p>Not performed. Upload a matching BraTS reference segmentation to calculate overlap metrics.</p>}
             <h4>Specialist Review (not automated)</h4>
             <p>For neuroradiologist / neuro-oncologist: confirm anatomical lobe and hemisphere, lesion morphology, involvement of critical structures, differential diagnosis, and whether additional MRI sequences or clinical information are required.</p>
-            <h4>Selected MRI Views</h4>
+            <h4>Selected MRI Viewer Images</h4><p className="report-footnote">Current viewer slices; overlay visibility depends on viewer settings. These are not necessarily the maximum lesion slices.</p>
             <div className="report-images">{(['axial','coronal','sagittal'] as const).map(plane =>
               <figure key={plane}><img src={result.previews[plane]} alt={`${plane} research MRI preview`}/><figcaption>{plane.toUpperCase()} · slice {result.slice_indices[plane] + 1}</figcaption></figure>
             )}</div>
@@ -641,7 +641,7 @@ function App() {
       </> : page === 'MRI Analysis' ?
         <section className="panel">
           <div className="panel-heading"><div><h2>MRI Study Inspection</h2>
-            <p>MRI inspection and optional research-only FLAIR whole-tumor segmentation. Classification is not available.</p></div>
+            <p>MRI inspection and optional research-only FLAIR whole-tumor segmentation. Separate experimental classification is available when its checkpoint is configured.</p></div>
             <span className="tag">NIfTI</span></div>
           <label className="drop"><UploadCloud size={36} />
             <strong>{file ? file.name : 'Choose a brain MRI volume'}</strong>
