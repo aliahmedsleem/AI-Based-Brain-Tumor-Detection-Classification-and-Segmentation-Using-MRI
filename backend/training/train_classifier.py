@@ -1,6 +1,8 @@
 """Train a research-only 2D MRI classifier from a patient-level CSV manifest."""
 import argparse
 import csv
+import json
+import hashlib
 from pathlib import Path
 import random
 
@@ -102,16 +104,25 @@ def main():
     criterion = nn.CrossEntropyLoss(weight=(counts.sum() / (4 * counts)).to(device))
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        raise FileExistsError(f'Checkpoint already exists: {output}')
+    history = []
     best = -1.0
     for epoch in range(args.epochs):
         model.train()
+        loss_sum = 0.0
+        sample_count = 0
         for images, labels in loaders["train"]:
             optimizer.zero_grad()
             loss = criterion(model(images.to(device)), labels.to(device))
             loss.backward()
             optimizer.step()
+            loss_sum += float(loss.detach()) * len(labels)
+            sample_count += len(labels)
         score, matrix = evaluate(model, loaders["validation"], device)
         print(f"Epoch {epoch+1}: validation macro F1={score:.4f}", flush=True)
+        history.append({'epoch': epoch + 1, 'train_batch_weighted_loss': loss_sum / sample_count, 'validation_macro_f1': score, 'validation_confusion_matrix': matrix})
+        output.with_suffix('.history.json').write_text(json.dumps(history, indent=2), encoding='utf-8')
         if score > best:
             best = score
             torch.save({"task": "mri_2d_four_class", "classes": list(CLASSES),
@@ -119,7 +130,29 @@ def main():
     checkpoint = torch.load(output, map_location=device, weights_only=True)
     model.load_state_dict(checkpoint["state_dict"])
     score, matrix = evaluate(model, loaders["test"], device)
-    print({"test_macro_f1": score, "confusion_matrix": matrix, "classes": CLASSES})
+    m = torch.tensor(matrix, dtype=torch.float64)
+    tp = m.diag()
+    precision = tp / m.sum(0).clamp_min(1)
+    recall = tp / m.sum(1).clamp_min(1)
+    f1 = 2 * tp / (m.sum(0) + m.sum(1)).clamp_min(1)
+    report = {
+        "evaluation_scope": checkpoint["evaluation_scope"],
+        "clinical_validated": False,
+        "manifest_sha256": hashlib.sha256(Path(args.manifest).read_bytes()).hexdigest(),
+        "checkpoint_sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
+        "classes": list(CLASSES),
+        "split_image_counts": {s: len(rows) for s, rows in groups.items()},
+        "test_accuracy": float(tp.sum() / m.sum()),
+        "test_macro_f1": score,
+        "confusion_matrix": matrix,
+        "matrix_orientation": "rows=true, columns=predicted",
+        "per_class": {label: {"precision": float(precision[i]), "recall": float(recall[i]), "f1": float(f1[i]), "support": int(m.sum(1)[i])} for i, label in enumerate(CLASSES)},
+        "best_validation_macro_f1": best,
+        "epochs": args.epochs, "batch_size": args.batch_size, "pretrained": args.pretrained,
+        "seed": 42,
+    }
+    output.with_suffix(".metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
