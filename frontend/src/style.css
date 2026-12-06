@@ -166,3 +166,16 @@ button:focus-visible,input:focus-visible{outline:3px solid #19b5a5;outline-offse
   .report-document li{margin-bottom:3px!important}
   .report-footnote{margin-top:7px!important;padding-top:7px!important}
 }
+
+.report-finding{display:grid;gap:8px;border:1px solid #b8d8d5;border-left:4px solid #147c75;background:#f1f9f8;padding:16px;margin:12px 0;border-radius:6px}
+.report-finding span{font-size:12px;color:#42556b}
+.report-finding strong{font-size:18px;line-height:1.4}
+@media print{
+  .report-page>.preprocess-panel,.report-page>.study-empty{display:none!important}
+  .clinical-research-print h3,.clinical-research-print h4{break-after:avoid}
+  .clinical-research-print .report-finding,.clinical-research-print .report-warning{break-inside:avoid}
+  .clinical-research-print .report-details{break-inside:auto}
+  .clinical-research-print .report-details div{break-inside:avoid}
+  .clinical-research-print .report-finding{padding:9px;margin:8px 0}
+  .clinical-research-print .report-finding strong{font-size:14px}
+}
