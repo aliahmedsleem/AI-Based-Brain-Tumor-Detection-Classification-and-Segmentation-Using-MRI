@@ -236,14 +236,8 @@ def segmentation_report(study_id: str):
     if mask is None:
         raise HTTPException(status_code=409, detail="Run research segmentation before requesting a report")
     voxel_volume = float(np.prod(item["spacing"]))
-    detected = bool(np.any(mask))
-    findings = {
-        "status": "suspected_tumor_region" if detected else "no_region_detected",
-        "summary": "Suspected tumor region detected by segmentation." if detected else "No tumor region detected by this model.",
-        "tumor_type": "Undetermined" if detected else "Not assessed",
-        "classification_available": False,
-        "interpretation": "Tumor type requires a separately trained and validated classifier." if detected else "An empty mask does not establish a healthy brain or exclude a tumor.",
-    }
+    from app.decision_engine import summarize_findings
+    findings = summarize_findings(int(np.count_nonzero(mask)))
     return {
         "ai_findings": findings,
         "schema_version": "1.2", "study_id": study_id,
@@ -410,7 +404,10 @@ async def classify_mri_image(file: UploadFile = File(...), mri_confirmed: bool =
     if len(payload) > 10 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Image exceeds 10 MiB")
     try:
-        return await run_in_threadpool(classify_image, payload)
+        result = await run_in_threadpool(classify_image, payload)
+        from app.decision_engine import summarize_findings
+        result["ai_findings"] = summarize_findings(None, result["predicted_class"])
+        return result
     except (UnidentifiedImageError, Image.DecompressionBombError, ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail="Invalid image or incompatible classifier configuration") from exc
     except (RuntimeError, ImportError) as exc:
