@@ -24,7 +24,11 @@ app.add_middleware(
 def health():
     from app.inference import configured_checkpoint
     path = configured_checkpoint()
-    return {"status": "ok", "mode": "research", "model_configured": bool(path and path.is_file())}
+    from app.classification import configured_classifier
+    classifier = configured_classifier()
+    return {"status": "ok", "mode": "research", "model_configured": bool(path and path.is_file()),
+            "classifier_checkpoint_present": bool(classifier and classifier.is_file()),
+            "classifier_validated": False, "linked_slice_domain_validated": False}
 
 
 def preview_image(volume, axis, index, lower, upper):
