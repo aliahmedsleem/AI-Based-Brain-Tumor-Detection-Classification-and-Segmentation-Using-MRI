@@ -369,6 +369,12 @@ function App() {
             <div className="report-topline"><Brain size={30}/><div><strong>NeuroScope AI</strong><span>Experimental MRI Research Report</span></div></div>
             <h3>Whole-Tumor Segmentation Summary</h3>
             <p className="report-warning"><b>RESEARCH USE ONLY.</b> Not for clinical diagnosis, treatment planning, or patient management.</p>
+            <h3>AI Findings</h3>
+            {reportData.ai_findings ? <section>
+              <p><b>Analysis result:</b> {reportData.ai_findings.summary}</p>
+              <p><b>Predicted tumor type:</b> {reportData.ai_findings.tumor_type}</p>
+              <p className="report-footnote">{reportData.ai_findings.interpretation} Specialist review is required.</p>
+            </section> : <p>AI findings unavailable. Update the backend and regenerate the report.</p>}
             <div className="report-stats">
               <div><span>Estimated mask volume</span><strong>{reportData.estimated_mask_volume_ml.toFixed(3)} mL</strong></div>
               <div><span>Segmented voxels</span><strong>{reportData.segmented_voxels.toLocaleString()}</strong></div>
