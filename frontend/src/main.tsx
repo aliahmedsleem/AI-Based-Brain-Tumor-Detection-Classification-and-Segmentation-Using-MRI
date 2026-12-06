@@ -31,6 +31,7 @@ const items = [
   { name: 'MRI Analysis', icon: Scan },
   { name: 'Studies', icon: Database },
   { name: '2D Classification', icon: Brain },
+  { name: 'Model Performance', icon: Brain },
   { name: 'Reports', icon: FileText },
   { name: 'Settings', icon: Settings },
 ]
@@ -59,6 +60,53 @@ type ClassificationResult = {
 }
 const classNames: Record<string, string> = {
   glioma: 'Glioma', meningioma: 'Meningioma', no_tumor: 'No tumor predicted', pituitary: 'Pituitary tumor'
+}
+
+function ModelPerformancePanel() {
+  const [data, setData] = useState<any>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
+  async function refresh() {
+    setLoading(true)
+    setError('')
+    setData(null)
+    try {
+      const response = await fetch('/api/ai/classifier-performance')
+      setData(await parseApiResponse(response, 'Unable to load model performance'))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load performance')
+    } finally { setLoading(false) }
+  }
+  const metrics = data?.metrics
+  const pct = (value: number) => Number.isFinite(value) ? (value * 100).toFixed(2) + '%' : 'Unavailable'
+  return <section className="panel">
+    <h2>Model Performance</h2>
+    <p>EfficientNet-B0 — actual local training artifacts only.</p>
+    <button className="primary" disabled={loading} onClick={refresh}>{loading ? 'Checking…' : 'Load / Refresh Results'}</button>
+    {error && <p role="alert">{error}</p>}
+    {data && !data.available && <p>{data.reason}</p>}
+    {data?.available && metrics && <article className="report-document">
+      <p className="report-warning">Research only. Clinical validity not established.</p>
+      <p>Evaluation scope: {metrics.evaluation_scope}</p>
+      <div className="report-stats">
+        <div><span>Test accuracy</span><strong>{pct(metrics.test_accuracy)}</strong></div>
+        <div><span>Test macro F1</span><strong>{pct(metrics.test_macro_f1)}</strong></div>
+        <div><span>Best validation F1</span><strong>{pct(metrics.best_validation_macro_f1)}</strong></div>
+      </div>
+      <h3>Per-class performance</h3>
+      <div style={{overflowX:'auto'}}><table><thead><tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1</th><th>Support</th></tr></thead><tbody>
+      {metrics.classes.map((label: string) => <tr key={label}><td>{classNames[label] || label}</td><td>{pct(metrics.per_class[label].precision)}</td><td>{pct(metrics.per_class[label].recall)}</td><td>{pct(metrics.per_class[label].f1)}</td><td>{metrics.per_class[label].support}</td></tr>)}
+      </tbody></table></div>
+      <h3>Confusion matrix</h3><p>Rows: true class. Columns: predicted class.</p>
+      <div style={{overflowX:'auto'}}><table><thead><tr><th>True / Predicted</th>{metrics.classes.map((label: string) => <th key={label}>{classNames[label] || label}</th>)}</tr></thead><tbody>
+      {metrics.confusion_matrix.map((row: number[], i: number) => <tr key={i}><th>{classNames[metrics.classes[i]] || metrics.classes[i]}</th>{row.map((value,j) => <td key={j}>{value}</td>)}</tr>)}
+      </tbody></table></div>
+      <h3>Validation macro F1 by epoch</h3>
+      {data.history.map((entry: any) => <div key={entry.epoch}><label>Epoch {entry.epoch}: {pct(entry.validation_macro_f1)}</label><progress style={{width:'100%'}} max={1} value={entry.validation_macro_f1}/></div>)}
+      <h3>Training loss history</h3>
+      <dl className="report-details">{data.history.map((entry: any) => <div key={entry.epoch}><dt>Epoch {entry.epoch}</dt><dd>{Number(entry.train_batch_weighted_loss).toFixed(4)}</dd></div>)}</dl>
+    </article>}
+  </section>
 }
 
 function ClassificationPanel() {
@@ -406,7 +454,7 @@ function App() {
           <h1>{page}</h1><p>AI-assisted brain MRI research platform</p></div>
         <div className="avatar" aria-label="Research user">R</div>
       </header>
-      {page === '2D Classification' ? <ClassificationPanel/> : page === 'Reports' ? <section className="panel report-page">
+      {page === 'Model Performance' ? <ModelPerformancePanel/> : page === '2D Classification' ? <ClassificationPanel/> : page === 'Reports' ? <section className="panel report-page">
         <div className="panel-heading"><div><h2>Research Segmentation Report</h2>
           <p>Session-based experimental MRI analysis. No clinical interpretation or persistent patient records.</p></div>
           <span className="tag">Research only</span></div>
