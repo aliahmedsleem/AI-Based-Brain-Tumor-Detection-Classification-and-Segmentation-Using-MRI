@@ -14,7 +14,7 @@ CLASSES = ("glioma", "meningioma", "no_tumor", "pituitary")
 SPLITS = ("train", "validation", "test")
 
 
-def read_manifest(path):
+def read_manifest(path, image_level=False):
     path = Path(path)
     groups = {s: [] for s in SPLITS}
     patients = {}
@@ -24,13 +24,14 @@ def read_manifest(path):
         split = row["split"].strip()
         label = row["label"].strip()
         image = (path.parent / row["path"]).resolve()
-        if not patient or split not in SPLITS or label not in CLASSES:
+        if (not patient and not image_level) or split not in SPLITS or label not in CLASSES:
             raise ValueError("Invalid patient, split or class")
-        if patient in patients and patients[patient] != split:
+        if patient and patient in patients and patients[patient] != split:
             raise ValueError("Patient leakage across splits")
         if image in files or not image.is_file():
             raise ValueError(f"Duplicate or missing image: {image}")
-        patients[patient] = split
+        if patient:
+            patients[patient] = split
         files.add(image)
         groups[split].append((image, CLASSES.index(label)))
     for split, rows in groups.items():
@@ -86,12 +87,13 @@ def main():
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--pretrained", action="store_true")
+    parser.add_argument("--image-level", action="store_true", help="Explicit exploratory mode without verified patient IDs")
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1:
         parser.error("epochs and batch size must be positive")
     random.seed(42)
     torch.manual_seed(42)
-    groups = read_manifest(args.manifest)
+    groups = read_manifest(args.manifest, image_level=args.image_level)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     loaders = {s: DataLoader(MRIImages(rows), batch_size=args.batch_size, shuffle=s == "train") for s, rows in groups.items()}
     model = build_model(args.pretrained).to(device)
@@ -113,7 +115,7 @@ def main():
         if score > best:
             best = score
             torch.save({"task": "mri_2d_four_class", "classes": list(CLASSES),
-                        "state_dict": model.state_dict(), "validation_macro_f1": best}, output)
+                        "state_dict": model.state_dict(), "validation_macro_f1": best, "evaluation_scope": "image_level_unverified_patients" if args.image_level else "patient_disjoint_image_metrics"}, output)
     checkpoint = torch.load(output, map_location=device, weights_only=True)
     model.load_state_dict(checkpoint["state_dict"])
     score, matrix = evaluate(model, loaders["test"], device)
