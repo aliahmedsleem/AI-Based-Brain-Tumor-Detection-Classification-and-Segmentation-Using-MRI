@@ -236,8 +236,17 @@ def segmentation_report(study_id: str):
     if mask is None:
         raise HTTPException(status_code=409, detail="Run research segmentation before requesting a report")
     voxel_volume = float(np.prod(item["spacing"]))
+    detected = bool(np.any(mask))
+    findings = {
+        "status": "suspected_tumor_region" if detected else "no_region_detected",
+        "summary": "Suspected tumor region detected by segmentation." if detected else "No tumor region detected by this model.",
+        "tumor_type": "Undetermined" if detected else "Not assessed",
+        "classification_available": False,
+        "interpretation": "Tumor type requires a separately trained and validated classifier." if detected else "An empty mask does not establish a healthy brain or exclude a tumor.",
+    }
     return {
-        "schema_version": "1.1", "study_id": study_id,
+        "ai_findings": findings,
+        "schema_version": "1.2", "study_id": study_id,
         "source_filename": item.get("source_filename"),
         "filename_modality": item.get("source_modality"),
         "modality_verification": "filename_suffix_only" if item.get("source_modality") else "user_attestation_only",
