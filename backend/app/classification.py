@@ -2,6 +2,10 @@
 import os
 from pathlib import Path
 from io import BytesIO
+from threading import RLock
+
+_model_lock = RLock()
+_cached = None
 
 CLASSES = ("glioma", "meningioma", "no_tumor", "pituitary")
 
@@ -9,6 +13,28 @@ CLASSES = ("glioma", "meningioma", "no_tumor", "pituitary")
 def configured_classifier():
     raw = os.environ.get("NEUROSCOPE_CLASSIFIER_PATH", "").strip()
     return Path(raw) if raw else None
+
+
+def _load_model(path, device):
+    global _cached
+    import torch
+    from torch import nn
+    from torchvision import models
+    path = path.resolve()
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size, str(device))
+    if _cached is not None and _cached[0] == key:
+        return _cached[1]
+    _cached = None
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    if checkpoint.get("task") != "mri_2d_four_class" or tuple(checkpoint.get("classes", [])) != CLASSES:
+        raise ValueError("Incompatible classifier checkpoint")
+    model = models.efficientnet_b0(weights=None)
+    model.classifier[1] = nn.Linear(model.classifier[1].in_features, len(CLASSES))
+    model.load_state_dict(checkpoint["state_dict"], strict=True)
+    model.to(device).eval()
+    _cached = (key, model)
+    return model
 
 
 def classify_image(payload: bytes):
@@ -33,15 +59,15 @@ def classify_image(payload: bytes):
         transforms.ToTensor(),
         transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225]),
     ])
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if checkpoint.get("task") != "mri_2d_four_class" or tuple(checkpoint.get("classes", [])) != CLASSES:
-        raise ValueError("Incompatible classifier checkpoint")
-    model = models.efficientnet_b0(weights=None)
-    model.classifier[1] = nn.Linear(model.classifier[1].in_features, len(CLASSES))
-    model.load_state_dict(checkpoint["state_dict"], strict=True)
-    model.eval()
-    with torch.inference_mode():
-        scores = model(transform(image).unsqueeze(0)).softmax(1)[0]
+    requested = os.environ.get("NEUROSCOPE_CLASSIFIER_DEVICE", "cpu").lower()
+    if requested not in ("cpu", "cuda", "auto"):
+        raise ValueError("Invalid classifier device")
+    if requested == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("Classifier CUDA requested but unavailable")
+    device = torch.device("cuda" if requested == "cuda" or (requested == "auto" and torch.cuda.is_available()) else "cpu")
+    with _model_lock, torch.inference_mode():
+        model = _load_model(path, device)
+        scores = model(transform(image).unsqueeze(0).to(device)).softmax(1)[0].cpu()
     if not torch.isfinite(scores).all():
         raise RuntimeError("Nonfinite model output")
     index = int(scores.argmax())
