@@ -1,11 +1,37 @@
 """Optional local-only research inference; never auto-download model weights."""
 import os
 from pathlib import Path
+from threading import RLock
+
+_inference_lock = RLock()
+_cached_model = None
 
 
 def configured_checkpoint():
     raw = os.environ.get("NEUROSCOPE_MODEL_PATH", "").strip()
     return Path(raw) if raw else None
+
+
+def _get_model(path):
+    global _cached_model
+    import torch
+    from monai.networks.nets import UNet
+    path = path.resolve()
+    stat = path.stat()
+    key = (str(path), stat.st_size, stat.st_mtime_ns, torch.cuda.current_device())
+    if _cached_model is not None and _cached_model[0] == key:
+        return _cached_model[1], _cached_model[2]
+    _cached_model = None
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    if checkpoint.get("task") != "binary_whole_tumor":
+        raise ValueError("Unsupported checkpoint task")
+    roi = int(checkpoint["roi_size"])
+    model = UNet(spatial_dims=3, in_channels=1, out_channels=1,
+                 channels=(16, 32, 64, 128, 256), strides=(2, 2, 2, 2), num_res_units=2)
+    model.load_state_dict(checkpoint["state_dict"], strict=True)
+    model.cuda().eval()
+    _cached_model = (key, model, roi)
+    return model, roi
 
 
 def infer(volume):
@@ -32,23 +58,13 @@ def infer(volume):
     vals = np.clip(vals, lo, hi)
     normalized = np.zeros_like(volume, dtype=np.float32)
     normalized[foreground] = (vals - vals.mean()) / max(float(vals.std()), 1e-6)
-    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if checkpoint.get("task") != "binary_whole_tumor":
-        raise ValueError("Unsupported checkpoint task")
-    roi = int(checkpoint["roi_size"])
-    model = UNet(spatial_dims=3, in_channels=1, out_channels=1,
-                 channels=(16, 32, 64, 128, 256), strides=(2, 2, 2, 2), num_res_units=2)
-    model.load_state_dict(checkpoint["state_dict"], strict=True)
-    model.cuda().eval()
-    try:
-        with torch.inference_mode():
-            logits = sliding_window_inference(
-                torch.from_numpy(normalized[None, None]).cuda(),
-                roi_size=(roi, roi, roi), sw_batch_size=1, predictor=model, overlap=0.25)
-            mask = torch.sigmoid(logits)[0, 0].cpu().numpy() > 0.90
-    finally:
-        model.cpu()
-        del model
+    with _inference_lock, torch.inference_mode():
+        model, roi = _get_model(path)
+        logits = sliding_window_inference(
+            torch.from_numpy(normalized[None, None]).cuda(),
+            roi_size=(roi, roi, roi), sw_batch_size=1, predictor=model, overlap=0.25)
+        mask = torch.sigmoid(logits)[0, 0].cpu().numpy() > 0.90
+        del logits
     components, count = connected_label(mask)
     if count:
         sizes = np.bincount(components.ravel())
