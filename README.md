@@ -1,52 +1,86 @@
 # NeuroScope AI — Brain Tumor MRI Research Workstation
 
-> Phase 1 research prototype. **Not a medical device or diagnostic tool.**
-> No trained AI model is included. No tumor detection, segmentation or classification is performed yet.
+Research software only. Not a medical device, diagnostic tool or treatment-planning system.
+
+## Current implementation
+
+| Component | Implementation | Validation status |
+| --- | --- | --- |
+| MRI viewer | NIfTI, axial/coronal/sagittal views | Local verification required |
+| Segmentation | 3D MONAI U-Net, FLAIR, CUDA | External local checkpoint required |
+| Classification | EfficientNet-B0, four image classes | Training and independent evaluation required |
+| Measurements | Mask volume, bounding box, centroid | Research estimates |
+| Localization | Registered atlas overlap | Requires verified registration and label mapping |
+| Reporting | Research findings, browser print/PDF, JSON, NIfTI mask | Local print and integration verification required |
+| Model inventory | Checkpoint presence and requested device | Presence is not readiness |
+| Decision engine | Explicit uncertainty and conflicting findings | Research only |
+
+No trained weights or medical images are distributed in this repository. A missing predicted mask does not establish that a patient is healthy. Linked FLAIR slice classification is excluded from the combined conclusion until domain compatibility is established.
 
 ## Architecture
-- Frontend: React 19, TypeScript, Vite, Lucide icons
-- Backend: FastAPI, NiBabel, NumPy
-- Planned: PyTorch/MONAI, PostgreSQL, NIfTI/DICOM viewer, 3D segmentation, volumetry and PDF reports
 
-## Run on Windows
-Install Python 3.12, Node.js 22 and Git. Clone this repository:
+React 19 / TypeScript / Vite -> FastAPI -> NiBabel / NumPy / PyTorch / MONAI / torchvision.
+The server keeps one temporary study in memory, with a 600-second idle expiration. No authentication or persistent patient registry is provided. Use trusted localhost only.
+
+## Windows setup
+
+Use Python 3.12, Node.js 22, Git and a compatible NVIDIA CUDA environment.
+Preserve the existing isolated training environment if available. Install compatible PyTorch, torchvision and MONAI builds separately according to their official installation instructions; do not blindly replace an existing working CUDA installation.
+
+From repository root:
 
 ```powershell
-git clone https://github.com/aliahmedsleem/AI-Based-Brain-Tumor-Detection-Classification-and-Segmentation-Using-MRI.git
-cd AI-Based-Brain-Tumor-Detection-Classification-and-Segmentation-Using-MRI
+$Python = "C:\NeuroScopeAI\train-env\Scripts\python.exe"
+& $Python -m pip install -r backend/requirements.txt
+& $Python -m pip install pytest httpx scipy
+Push-Location frontend
+npm.cmd install
+Pop-Location
 ```
 
-Backend (PowerShell terminal 1):
+## Verify and launch
+
 ```powershell
-cd backend
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+powershell -ExecutionPolicy Bypass -File .\verify_project.ps1
 ```
 
-Frontend (PowerShell terminal 2, from project root):
+Set the segmentation checkpoint to the actual previously trained file (replace the example path):
+
 ```powershell
-cd frontend
-npm install
-npm run dev
+$env:NEUROSCOPE_MODEL_PATH = "C:\path\to\best_val.pt"
+powershell -ExecutionPolicy Bypass -File .\start_neuroscope.ps1
 ```
 
-Open http://localhost:5173 . API documentation: http://localhost:8000/docs .
+The launcher opens http://127.0.0.1:5173/ and uses API port 8000.
+Missing checkpoints produce warnings; the viewer can run without inference weights.
+Optional parameters: -Python, -Segmentation, -Classifier, -ClassifierDevice (cpu/cuda/auto).
+The classifier defaults to CPU to conserve GPU memory. The segmentation model requires CUDA and remains cached during the server process.
 
-## Current functionality
-- Responsive research dashboard, dark sidebar and structured workspace
-- NIfTI (.nii/.nii.gz) metadata inspection with dimension and physical voxel spacing
-- 256 MiB upload limit and friendly error states
-- Explicitly marked unavailable modules; no fabricated medical results
-- GitHub Actions checks: Python syntax and frontend build
+## Training
 
-## Roadmap
-1. UI/UX design system + MRI metadata ingestion — **in progress**
-2. Validated medical imaging viewer, safe study storage, authentication
-3. Research datasets, patient-level splitting, preprocessing and reproducibility
-4. Classification and segmentation model training and independent evaluation
-5. Tumor localization, calibrated uncertainty, volumetry, 3D visualization
-6. Research reports, external validation and security/accessibility testing
+See [segmentation training instructions](backend/training/README.md) and [classifier instructions](backend/training/CLASSIFIER.md).
+The four classifier labels are glioma, meningioma, pituitary and no_tumor. Use licensed, de-identified MRI data and verified patient identifiers. BraTS alone cannot supply all four labels.
 
-## Privacy and scientific validation
-Only use de-identified, licensed research data. Never commit medical images, credentials, or private files. Correctly handle NIfTI affine orientation, voxel spacing and modality identity when calculating location and volume. MRI-based predictions do not definitively determine histopathological tumor type.
+```powershell
+& .\backend\training\run_classifier.ps1 -Metadata "C:\NeuroScopeAI\classification-data\metadata.csv"
+```
+
+Default classifier checkpoint: C:\NeuroScopeAI\classifier\efficientnet_b0.pt.
+Training exports history and test metrics JSON. Image-level metrics are not patient-level diagnostic accuracy.
+
+## Workflow
+
+1. Inspect a de-identified NIfTI study.
+2. Confirm FLAIR modality and run research segmentation.
+3. Inspect predicted mask and measurements.
+4. Optionally compare a matching reference mask and use a verified registered atlas.
+5. Generate the research report and select Print / Save as PDF.
+6. Use 2D Classification separately after training a compatible classifier.
+7. Review Model Registry and Model Performance.
+
+## Verification and remaining work
+
+GitHub Actions runs Python compilation, checkpoint-free backend tests and frontend build. These checks do not establish GPU performance, model accuracy or clinical validity.
+Before final delivery, verify CI results, run the Windows preflight, train and evaluate the classifier, repeat held-out segmentation evaluation, inspect atlas registration, and test report printing and end-to-end inference on the actual machine.
+
+Never commit patient images, private datasets, credentials or identifiable medical information.
