@@ -30,6 +30,7 @@ const items = [
   { name: 'Dashboard', icon: LayoutDashboard },
   { name: 'MRI Analysis', icon: Scan },
   { name: 'Studies', icon: Database },
+  { name: '2D Classification', icon: Brain },
   { name: 'Reports', icon: FileText },
   { name: 'Settings', icon: Settings },
 ]
@@ -49,6 +50,60 @@ async function parseApiResponse(response: Response, fallback: string) {
     throw new Error(typeof detail === 'string' ? detail : fallback)
   }
   return body
+}
+
+type ClassificationResult = {
+  predicted_class: string
+  class_scores: Record<string, number>
+  notice: string
+}
+const classNames: Record<string, string> = {
+  glioma: 'Glioma', meningioma: 'Meningioma', no_tumor: 'No tumor predicted', pituitary: 'Pituitary tumor'
+}
+
+function ClassificationPanel() {
+  const [image, setImage] = useState<File | null>(null)
+  const [confirmed, setConfirmed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [prediction, setPrediction] = useState<ClassificationResult | null>(null)
+  async function classify() {
+    if (!image || !confirmed || busy) return
+    setBusy(true)
+    setPrediction(null)
+    setError('')
+    try {
+      const data = new FormData()
+      data.append('file', image)
+      const response = await fetch('/api/ai/classify-image?mri_confirmed=true', {method: 'POST', body: data})
+      setPrediction(await parseApiResponse(response, 'Classification failed'))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Classification failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <section className="panel report-page">
+    <div className="panel-heading"><div><h2>2D MRI Classification</h2><p>Independent image-level research analysis (PNG or JPEG).</p></div></div>
+    <input type="file" accept="image/png,image/jpeg" disabled={busy} onChange={event => {
+      setImage(event.target.files?.[0] || null); setConfirmed(false); setPrediction(null); setError('')
+    }}/>
+    <p><label><input type="checkbox" checked={confirmed} disabled={!image || busy} onChange={event => {setConfirmed(event.target.checked); setPrediction(null)}}/> I confirm this is an appropriate MRI image for the trained classifier.</label></p>
+    <button className="primary" disabled={!image || !confirmed || busy} onClick={classify}>{busy ? 'Analyzing…' : 'Classify MRI'}</button>
+    {error && <p className="error" role="alert">{error}</p>}
+    {prediction && <article className="report-document">
+      <div className="report-topline"><Brain size={30}/><div><strong>NeuroScope AI</strong><span>2D MRI Classification Report</span></div></div>
+      <p className="report-warning">RESEARCH USE ONLY — Not a clinical diagnosis.</p>
+      <p><b>Source image:</b> {image?.name}</p>
+      <h3>AI Findings</h3>
+      <p><b>Predicted image class:</b> {classNames[prediction.predicted_class] || 'Unknown'}</p>
+      <h4>Uncalibrated model scores</h4>
+      <dl className="report-details">{Object.entries(prediction.class_scores).map(([label, score]) => <div key={label}><dt>{classNames[label] || label}</dt><dd>{(score * 100).toFixed(2)}%</dd></div>)}</dl>
+      <p>{prediction.notice}</p>
+      <p>3D tumor size and anatomical location are not assessed in this report. No automatic linkage to another study.</p>
+      <button className="secondary" onClick={() => window.print()}>Print / Save as PDF</button>
+    </article>}
+  </section>
 }
 
 function App() {
@@ -328,7 +383,7 @@ function App() {
           <h1>{page}</h1><p>AI-assisted brain MRI research platform</p></div>
         <div className="avatar" aria-label="Research user">R</div>
       </header>
-      {page === 'Reports' ? <section className="panel report-page">
+      {page === '2D Classification' ? <ClassificationPanel/> : page === 'Reports' ? <section className="panel report-page">
         <div className="panel-heading"><div><h2>Research Segmentation Report</h2>
           <p>Session-based experimental MRI analysis. No clinical interpretation or persistent patient records.</p></div>
           <span className="tag">Research only</span></div>
