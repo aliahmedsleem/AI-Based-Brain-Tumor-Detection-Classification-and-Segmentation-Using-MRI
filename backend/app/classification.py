@@ -41,19 +41,25 @@ def classify_image(payload: bytes):
     import torch
     from torch import nn
     from torchvision import models, transforms
-    from PIL import Image
+    from PIL import Image, UnidentifiedImageError
+    import numpy as np
+    from app.input_quality import validate_pixels
 
     path = configured_classifier()
     if path is None or not path.is_file():
         raise RuntimeError("Classifier checkpoint not configured")
     if not payload or len(payload) > 10 * 1024 * 1024:
         raise ValueError("Expected image of at most 10 MiB")
-    with Image.open(BytesIO(payload)) as image:
-        if image.format not in ("PNG", "JPEG") or image.width * image.height > 16_000_000:
-            raise ValueError("Expected PNG or JPEG MRI image within pixel limit")
-        if image.width < 32 or image.height < 32:
-            raise ValueError("Image dimensions too small")
-        image = image.convert("RGB")
+    try:
+        with Image.open(BytesIO(payload)) as image:
+            if image.format not in ("PNG", "JPEG") or image.width * image.height > 16_000_000:
+                raise ValueError("Expected PNG or JPEG MRI image within pixel limit")
+            if image.width < 32 or image.height < 32:
+                raise ValueError("Image dimensions too small")
+            image = image.convert("RGB")
+            validate_pixels(np.asarray(image.convert("L")))
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("Unreadable or unsafe image") from exc
     transform = transforms.Compose([
         transforms.Resize((224, 224)),
         transforms.ToTensor(),
