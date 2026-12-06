@@ -22,6 +22,8 @@ def infer(volume):
         raise RuntimeError("CUDA unavailable in the API Python environment; use the isolated training Python to run the API")
     if volume.ndim != 3 or not np.isfinite(volume).all():
         raise ValueError("Expected finite 3D FLAIR NIfTI volume")
+    from app.input_quality import validate_volume
+    validate_volume(volume)
     foreground = volume != 0
     if not foreground.any():
         raise ValueError("MRI has no nonzero foreground")
