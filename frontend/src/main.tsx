@@ -32,6 +32,7 @@ const items = [
   { name: 'Studies', icon: Database },
   { name: '2D Classification', icon: Brain },
   { name: 'Model Performance', icon: Brain },
+  { name: 'Model Registry', icon: Brain },
   { name: 'Reports', icon: FileText },
   { name: 'Settings', icon: Settings },
 ]
@@ -60,6 +61,42 @@ type ClassificationResult = {
 }
 const classNames: Record<string, string> = {
   glioma: 'Glioma', meningioma: 'Meningioma', no_tumor: 'No tumor predicted', pituitary: 'Pituitary tumor'
+}
+
+function ModelRegistryPanel() {
+  const [models, setModels] = useState<any[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function refresh() {
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch('/api/ai/models')
+      if (!response.ok) throw new Error('Unable to load model inventory')
+      const data = await response.json()
+      setModels(data.models)
+    } catch (err) {
+      setModels([])
+      setError(err instanceof Error ? err.message : 'Inventory unavailable')
+    } finally { setBusy(false) }
+  }
+  return <section className="panel">
+    <h2>Model Registry</h2>
+    <p>Local research models. Checkpoint presence does not establish inference readiness or clinical validity.</p>
+    <button disabled={busy} onClick={refresh}>{busy ? 'Checking…' : 'Load / Refresh Models'}</button>
+    {error && <p role="alert">{error}</p>}
+    {models.map(model => <article key={model.id} className="report-document">
+      <h3>{model.architecture}</h3>
+      <dl className="report-details">
+        <div><dt>Task</dt><dd>{model.task}</dd></div>
+        <div><dt>Checkpoint</dt><dd>{model.checkpoint_present ? 'Present — unverified' : 'Missing'}</dd></div>
+        <div><dt>Size</dt><dd>{model.checkpoint_bytes == null ? 'Unavailable' : (model.checkpoint_bytes / 1048576).toFixed(2) + ' MiB'}</dd></div>
+        <div><dt>Requested device</dt><dd>{model.requested_device}</dd></div>
+        <div><dt>Input</dt><dd>{model.input_formats.join(', ')}</dd></div>
+        <div><dt>Clinical validation</dt><dd>Not established</dd></div>
+      </dl>
+    </article>)}
+  </section>
 }
 
 function ModelPerformancePanel() {
@@ -454,7 +491,7 @@ function App() {
           <h1>{page}</h1><p>AI-assisted brain MRI research platform</p></div>
         <div className="avatar" aria-label="Research user">R</div>
       </header>
-      {page === 'Model Performance' ? <ModelPerformancePanel/> : page === '2D Classification' ? <ClassificationPanel/> : page === 'Reports' ? <section className="panel report-page">
+      {page === 'Model Registry' ? <ModelRegistryPanel/> : page === 'Model Performance' ? <ModelPerformancePanel/> : page === '2D Classification' ? <ClassificationPanel/> : page === 'Reports' ? <section className="panel report-page">
         <div className="panel-heading"><div><h2>Research Segmentation Report</h2>
           <p>Session-based experimental MRI analysis. No clinical interpretation or persistent patient records.</p></div>
           <span className="tag">Research only</span></div>
