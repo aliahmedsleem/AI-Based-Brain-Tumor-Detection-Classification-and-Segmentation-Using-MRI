@@ -2,7 +2,8 @@ param(
     [string]$Python = "C:\NeuroScopeAI\train-env\Scripts\python.exe",
     [string]$Segmentation = $env:NEUROSCOPE_MODEL_PATH,
     [string]$Classifier = $env:NEUROSCOPE_CLASSIFIER_PATH,
-    [ValidateSet("cpu","cuda","auto")][string]$ClassifierDevice = "cpu"
+    [ValidateSet("cpu","cuda","auto")][string]$ClassifierDevice = "cpu",
+    [ValidateSet("cpu","cuda","auto")][string]$SegmentationDevice = "auto"
 )
 $ErrorActionPreference = "Stop"
 $backend = Join-Path $PSScriptRoot "backend"
@@ -23,6 +24,7 @@ foreach ($item in @($Segmentation,$Classifier)) {
 if ($Segmentation) { $env:NEUROSCOPE_MODEL_PATH = [IO.Path]::GetFullPath($Segmentation) }
 $env:NEUROSCOPE_CLASSIFIER_PATH = [IO.Path]::GetFullPath($Classifier)
 $env:NEUROSCOPE_CLASSIFIER_DEVICE = $ClassifierDevice
+$env:NEUROSCOPE_SEGMENTATION_DEVICE = $SegmentationDevice
 $api = $null
 $ui = $null
 try {
