@@ -217,6 +217,8 @@ def segment_study(study_id: str, modality: str = Query(default="flair")):
         if _cache.get(study_id) is not item:
             raise HTTPException(status_code=404, detail="Study session expired")
         item["mask"] = mask
+        item.pop("anatomical_localization", None)
+        item.pop("ground_truth_comparison", None)
     volume_mm3 = float(mask.sum()) * float(__import__("numpy").prod(item["spacing"]))
     import numpy as np
     coords = np.argwhere(mask)
@@ -229,6 +231,21 @@ def segment_study(study_id: str, modality: str = Query(default="flair")):
             "segmented_voxels": int(mask.sum()), "estimated_mask_volume_ml": round(volume_mm3 / 1000, 3),
             "previews": previews, "slice_indices": indices,
             "research_only": True, "notice": "Experimental segmentation, not a diagnosis. Only use FLAIR MRI."}
+
+
+def report_mri_images(item, mask):
+    """Render paired source and predicted-mask views at maximal cross sections."""
+    import numpy as np
+    from app.inference import overlay_png
+    images = []
+    for axis, plane in enumerate(("sagittal", "coronal", "axial")):
+        counts = np.count_nonzero(mask, axis=tuple(i for i in range(3) if i != axis))
+        index = int(np.argmax(counts)) if counts.any() else mask.shape[axis] // 2
+        args = (axis, index, item["lower"], item["upper"])
+        images.append({"plane": plane, "index": index, "mask_pixels": int(counts[index]),
+                       "original": preview_image(item["volume"], *args),
+                       "overlay": overlay_png(item["volume"], mask, *args, opacity=0.45)})
+    return images
 
 
 @app.get("/api/studies/{study_id}/ai/report")
@@ -245,7 +262,9 @@ def segmentation_report(study_id: str):
     findings = summarize_findings(int(np.count_nonzero(mask)), classification["predicted_class"] if classification and classification.get("domain_validated") else None, same_study_verified=bool(classification and classification.get("domain_validated")))
     return {
         "ai_findings": findings,
-        "schema_version": "1.3", "study_id": study_id,
+        "schema_version": "1.4", "study_id": study_id,
+        "mri_images": report_mri_images(item, mask),
+        "estimated_mask_volume_mm3": round(float(np.count_nonzero(mask)) * voxel_volume, 3),
         "linked_classification": classification,
         "source_filename": item.get("source_filename"),
         "filename_modality": item.get("source_modality"),
