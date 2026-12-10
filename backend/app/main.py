@@ -247,17 +247,41 @@ def segment_study(study_id: str, modality: str = Query(default="flair")):
 
 
 def report_mri_images(item, mask):
-    """Render paired source and predicted-mask views at maximal cross sections."""
+    """Paired source views with orientation labels only for axis-aligned RAS."""
     import numpy as np
-    from app.inference import overlay_png
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import binary_erosion
+    affine = np.asarray(item["affine"])
+    directions = affine[:3, :3] / np.linalg.norm(affine[:3, :3], axis=0)
+    aligned = np.allclose(directions, np.eye(3), atol=1e-4)
+    edges = (("P", "A", "S", "I"), ("L", "R", "S", "I"), ("L", "R", "A", "P"))
     images = []
     for axis, plane in enumerate(("sagittal", "coronal", "axial")):
         counts = np.count_nonzero(mask, axis=tuple(i for i in range(3) if i != axis))
         index = int(np.argmax(counts)) if counts.any() else mask.shape[axis] // 2
-        args = (axis, index, item["lower"], item["upper"])
-        images.append({"plane": plane, "index": index, "mask_pixels": int(counts[index]),
-                       "original": preview_image(item["volume"], *args),
-                       "overlay": overlay_png(item["volume"], mask, *args, opacity=0.45)})
+        gray = np.rot90(np.take(item["volume"], index, axis=axis))
+        marked = np.rot90(np.take(mask, index, axis=axis)).astype(bool)
+        pixels = (np.clip((gray-item["lower"])/max(item["upper"]-item["lower"],1e-6),0,1)*255).astype(np.uint8)
+        original = np.repeat(pixels[:,:,None],3,axis=2)
+        overlay = original.copy()
+        overlay[marked] = (0.7*overlay[marked]+0.3*np.array([255,65,65])).astype(np.uint8)
+        overlay[marked & ~binary_erosion(marked)] = [255,100,100]
+        def encode(rgb):
+            picture = Image.fromarray(rgb)
+            picture.thumbnail((512,512))
+            if aligned:
+                canvas = Image.new("RGB",(picture.width+36,picture.height+36),"black")
+                canvas.paste(picture,(18,18))
+                draw = ImageDraw.Draw(canvas)
+                w,h = canvas.size
+                for label, xy in zip(edges[axis], ((8,h//2),(w-8,h//2),(w//2,8),(w//2,h-8))):
+                    draw.text(xy,label,fill="white",anchor="mm")
+                picture = canvas
+            buffer = BytesIO()
+            picture.save(buffer,format="PNG")
+            return "data:image/png;base64,"+base64.b64encode(buffer.getvalue()).decode("ascii")
+        images.append({"plane":plane,"index":index,"mask_pixels":int(counts[index]),
+                       "orientation_labels":bool(aligned),"original":encode(original),"overlay":encode(overlay)})
     return images
 
 
