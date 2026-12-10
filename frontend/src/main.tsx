@@ -519,7 +519,8 @@ function App() {
           <div className="preprocess-panel">
             <h3>Anatomical Atlas Localization — Advanced Research</h3>
             <p>Requires an externally registered and visually verified anatomical atlas resampled to this MRI grid. Do not upload an unregistered template atlas. No anatomical result is generated without these prerequisites.</p>
-            <label>Registered atlas NIfTI <input type="file" accept=".nii,.gz" onChange={e => setAtlasFile(e.target.files?.[0] || null)} /></label>
+            <label>Registered atlas NIfTI <input type="file" accept=".nii,.gz" onChange={e => { setAtlasFile(e.target.files?.[0] || null); setAtlasReviewed(false) }} /></label>
+            <label>Load atlas mapping JSON file <input type="file" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; if (f) { try { const raw = JSON.parse(await f.text()); setAtlasMapping(JSON.stringify(raw.mapping || raw, null, 2)); setAtlasReviewed(false) } catch { setAtlasMapping(""); setReportError("Invalid atlas mapping JSON") } } }} /></label>
             <label>Atlas label mapping JSON (for example: {"{"}"10":{"{"}"lobe":"frontal","hemisphere":"Left"{"}"}{"}"})
               <textarea rows={4} value={atlasMapping} onChange={e => setAtlasMapping(e.target.value)} placeholder='{"10":{"lobe":"frontal","hemisphere":"Left"}}' />
             </label>
@@ -546,13 +547,13 @@ function App() {
               <p className="report-warning">Uncalibrated scores. FLAIR slice domain compatibility is not validated; excluded from the combined conclusion.</p>
             </section> : <p>No linked classification performed.</p>}
             <div className="report-stats">
-              <div><span>Estimated mask volume</span><strong>{reportData.estimated_mask_volume_ml.toFixed(3)} mL</strong></div>
+              <div><span>Estimated mask volume</span><strong>{reportData.estimated_mask_volume_ml.toFixed(3)} mL</strong><small>{reportData.estimated_mask_volume_mm3?.toLocaleString() ?? "Unavailable"} mm³</small></div>
               <div><span>Segmented voxels</span><strong>{reportData.segmented_voxels.toLocaleString()}</strong></div>
               <div><span>Threshold</span><strong>{reportData.threshold.toFixed(2)}</strong></div>
             </div>
             <h4>Study & Model Details</h4>
             <dl className="report-details">
-              <div><dt>Research study label</dt><dd>{studyLabel || 'Untitled session'}</dd></div>
+              <div><dt>Source MRI file</dt><dd>{reportData.source_filename || "Unknown"}</dd></div><div><dt>Research study label</dt><dd>{studyLabel || 'Untitled session'}</dd></div>
               <div><dt>Model input modality</dt><dd>{reportData.modality}</dd></div>
               <div><dt>Filename modality evidence</dt><dd>{reportData.filename_modality || "Unknown (user attestation only)"}</dd></div>
               <div><dt>Segmentation task</dt><dd>{reportData.task.replaceAll('_', ' ')}</dd></div>
@@ -572,10 +573,11 @@ function App() {
             <h4>Atlas-Estimated Anatomical Location</h4>
             {reportData.anatomical_localization ? <>
               <p><b>Atlas coverage:</b> {(reportData.anatomical_localization.coverage_fraction * 100).toFixed(1)}% of predicted mask. Registration QA: user-attested, not independently verified.</p>
+              <p><b>Highest mapped overlap:</b> {reportData.anatomical_localization.lobes.length ? `${reportData.anatomical_localization.lobes[0].hemisphere} ${reportData.anatomical_localization.lobes[0].lobe} (${(reportData.anatomical_localization.lobes[0].fraction_of_predicted_mask * 100).toFixed(1)}% of mask)` : "Not determined"} — research estimate, not confirmed location.</p>
               <p><b>Estimated dominant lobe:</b> {reportData.anatomical_localization.dominant_lobe ? `${reportData.anatomical_localization.dominant_lobe.hemisphere} ${reportData.anatomical_localization.dominant_lobe.lobe} (${(reportData.anatomical_localization.dominant_lobe_fraction * 100).toFixed(1)}% of predicted mask)` : "Not determined — insufficient atlas coverage or no dominant mapped lobe"}</p>
               <p><b>Unmapped region:</b> {(reportData.anatomical_localization.unmapped_fraction * 100).toFixed(1)}% of predicted mask.</p>
               <ul>{reportData.anatomical_localization.lobes.map((region:any) =>
-                <li key={region.label}>{region.hemisphere} {region.lobe}: {(region.fraction_of_predicted_mask * 100).toFixed(1)}% of predicted mask</li>
+                <li key={`${region.hemisphere}-${region.lobe}`}>{region.hemisphere} {region.lobe}: {(region.fraction_of_predicted_mask * 100).toFixed(1)}% of predicted mask</li>
               )}</ul>
               <p className="report-footnote">Atlas-based estimates depend on registration and atlas definitions; not independently verified or clinically validated.</p>
             </> : <p>Not available — registered anatomical atlas has not been supplied and verified.</p>}
@@ -585,10 +587,12 @@ function App() {
             </p> : <p>Not performed. Upload a matching BraTS reference segmentation to calculate overlap metrics.</p>}
             <h4>Specialist Review (not automated)</h4>
             <p>For neuroradiologist / neuro-oncologist: confirm anatomical lobe and hemisphere, lesion morphology, involvement of critical structures, differential diagnosis, and whether additional MRI sequences or clinical information are required.</p>
-            <h4>Selected MRI Viewer Images</h4><p className="report-footnote">Current viewer slices; overlay visibility depends on viewer settings. These are not necessarily the maximum lesion slices.</p>
-            <div className="report-images">{(['axial','coronal','sagittal'] as const).map(plane =>
-              <figure key={plane}><img src={result.previews[plane]} alt={`${plane} research MRI preview`}/><figcaption>{plane.toUpperCase()} · slice {result.slice_indices[plane] + 1}</figcaption></figure>
-            )}</div>
+            <h4>Source MRI and Predicted Tumor Overlay</h4>
+            <p className="report-footnote">Images from the uploaded FLAIR volume. Each plane shows its largest predicted mask cross-section (central slice if the mask is empty). Pink indicates predicted whole-tumor region, not a verified boundary.</p>
+            {reportData.mri_images ? reportData.mri_images.map((image:any) => <section className="report-mri-pair" key={image.plane}>
+              <h4>{image.plane.toUpperCase()} · slice {image.index + 1} · {image.mask_pixels.toLocaleString()} mask pixels</h4>
+              <div className="report-images"><figure><img src={image.original} alt={image.plane + ' original MRI'}/><figcaption>Original MRI</figcaption></figure><figure><img src={image.overlay} alt={image.plane + ' predicted mask overlay'}/><figcaption>Predicted region</figcaption></figure></div>
+            </section>) : <p>Report images unavailable. Update the backend and refresh the report.</p>}
             {studyNote && <><h4>Research Notes (local session)</h4><p className="report-notes">{studyNote}</p></>}
             <h4>Methodological Limitations</h4>
             <ul>{reportData.limitations.map((item:string) => <li key={item}>{item}</li>)}</ul>
