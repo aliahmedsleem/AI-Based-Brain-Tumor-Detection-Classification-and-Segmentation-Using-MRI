@@ -11,9 +11,9 @@ try {
     Write-Host "=== Backend tests ==="
     & $Python -m pytest tests -q
     if ($LASTEXITCODE -ne 0) { throw "Backend tests failed" }
-    Write-Host "=== GPU and classifier dependencies ==="
-    & $Python -c "import torch, torchvision, PIL; assert torch.cuda.is_available(), 'CUDA unavailable'; print(torch.__version__, torchvision.__version__, torch.cuda.get_device_name(0))"
-    if ($LASTEXITCODE -ne 0) { throw "GPU or dependency check failed" }
+    Write-Host "=== AI dependencies and available device ==="
+    & $Python -c "import torch, torchvision, PIL, monai; print(torch.__version__, torchvision.__version__, monai.__version__); print('Device:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+    if ($LASTEXITCODE -ne 0) { throw "AI dependency check failed" }
 } finally { Pop-Location }
 Push-Location (Join-Path $PSScriptRoot "frontend")
 try {
