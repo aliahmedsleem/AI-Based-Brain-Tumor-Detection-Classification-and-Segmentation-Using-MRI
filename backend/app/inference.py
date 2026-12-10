@@ -12,13 +12,23 @@ def configured_checkpoint():
     return Path(raw) if raw else None
 
 
-def _get_model(path):
+def resolve_device():
+    import torch
+    requested = os.environ.get("NEUROSCOPE_SEGMENTATION_DEVICE", "auto").lower()
+    if requested not in ("auto", "cpu", "cuda"):
+        raise ValueError("Invalid segmentation device")
+    if requested == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested but unavailable")
+    return torch.device("cuda", torch.cuda.current_device()) if requested != "cpu" and torch.cuda.is_available() else torch.device("cpu")
+
+
+def _get_model(path, device):
     global _cached_model
     import torch
     from monai.networks.nets import UNet
     path = path.resolve()
     stat = path.stat()
-    key = (str(path), stat.st_size, stat.st_mtime_ns, torch.cuda.current_device())
+    key = (str(path), stat.st_size, stat.st_mtime_ns, str(device))
     if _cached_model is not None and _cached_model[0] == key:
         return _cached_model[1], _cached_model[2]
     _cached_model = None
@@ -29,7 +39,7 @@ def _get_model(path):
     model = UNet(spatial_dims=3, in_channels=1, out_channels=1,
                  channels=(16, 32, 64, 128, 256), strides=(2, 2, 2, 2), num_res_units=2)
     model.load_state_dict(checkpoint["state_dict"], strict=True)
-    model.cuda().eval()
+    model.to(device).eval()
     _cached_model = (key, model, roi)
     return model, roi
 
@@ -44,8 +54,7 @@ def infer(volume):
     path = configured_checkpoint()
     if path is None or not path.is_file():
         raise RuntimeError("Set NEUROSCOPE_MODEL_PATH to a trusted local best_val.pt checkpoint")
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA unavailable in the API Python environment; use the isolated training Python to run the API")
+    device = resolve_device()
     if volume.ndim != 3 or not np.isfinite(volume).all():
         raise ValueError("Expected finite 3D FLAIR NIfTI volume")
     from app.input_quality import validate_volume
@@ -59,10 +68,10 @@ def infer(volume):
     normalized = np.zeros_like(volume, dtype=np.float32)
     normalized[foreground] = (vals - vals.mean()) / max(float(vals.std()), 1e-6)
     with _inference_lock, torch.inference_mode():
-        model, roi = _get_model(path)
+        model, roi = _get_model(path, device)
         logits = sliding_window_inference(
-            torch.from_numpy(normalized[None, None]).cuda(),
-            roi_size=(roi, roi, roi), sw_batch_size=1, predictor=model, overlap=0.25)
+            torch.from_numpy(normalized[None, None]),
+            roi_size=(roi, roi, roi), sw_batch_size=1, predictor=model, overlap=0.25, sw_device=device, device=torch.device('cpu'))
         mask = torch.sigmoid(logits)[0, 0].cpu().numpy() > 0.90
         del logits
     components, count = connected_label(mask)
