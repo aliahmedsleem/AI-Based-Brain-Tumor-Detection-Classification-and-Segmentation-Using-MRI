@@ -179,3 +179,11 @@ button:focus-visible,input:focus-visible{outline:3px solid #19b5a5;outline-offse
   .clinical-research-print .report-finding{padding:9px;margin:8px 0}
   .clinical-research-print .report-finding strong{font-size:14px}
 }
+
+/* Paired source MRI evidence, kept together in printed reports. */
+.report-mri-pair { margin: 16px 0; break-inside: avoid; page-break-inside: avoid; }
+.report-mri-pair .report-images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.report-mri-pair figure { margin: 0; min-width: 0; }
+.report-mri-pair img { width: 100%; max-height: 230px; object-fit: contain; background: #000; }
+.report-mri-pair figcaption { text-align: center; font-size: 12px; }
+@media print { .report-mri-pair img { max-height: 54mm; } .report-mri-pair { break-inside: avoid; } }
