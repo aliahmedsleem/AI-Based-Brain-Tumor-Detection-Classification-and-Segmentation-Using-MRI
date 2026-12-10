@@ -219,6 +219,18 @@ def segment_study(study_id: str, modality: str = Query(default="flair")):
         item["mask"] = mask
         item.pop("anatomical_localization", None)
         item.pop("ground_truth_comparison", None)
+    from app.automatic_atlas import localize_current
+    try:
+        localization = localize_current(item, mask)
+    except (ValueError, RuntimeError, OSError, ImportError) as exc:
+        localization = {"status": "unavailable", "reason": str(exc)}
+    with _cache_lock:
+        if _cache.get(study_id) is not item or item.get("mask") is not mask:
+            raise HTTPException(status_code=409, detail="Study changed during analysis")
+        item["anatomical_localization"] = localization if localization["status"] != "unavailable" else None
+        item["atlas_status"] = localization["status"]
+        item["atlas_error"] = localization.get("reason")
+        item["last_access"] = time.monotonic()
     volume_mm3 = float(mask.sum()) * float(__import__("numpy").prod(item["spacing"]))
     import numpy as np
     coords = np.argwhere(mask)
@@ -230,6 +242,7 @@ def segment_study(study_id: str, modality: str = Query(default="flair")):
             "threshold": 0.90, "postprocessing": "largest_3d_component",
             "segmented_voxels": int(mask.sum()), "estimated_mask_volume_ml": round(volume_mm3 / 1000, 3),
             "previews": previews, "slice_indices": indices,
+            "atlas_status": item.get("atlas_status"), "atlas_error": item.get("atlas_error"),
             "research_only": True, "notice": "Experimental segmentation, not a diagnosis. Only use FLAIR MRI."}
 
 
@@ -279,6 +292,8 @@ def segmentation_report(study_id: str):
         "mask_geometry": __import__("app.mask_measurements", fromlist=["describe_mask"]).describe_mask(mask, item["affine"]),
         "ground_truth_comparison": item.get("ground_truth_comparison"),
         "anatomical_localization": item.get("anatomical_localization"),
+        "atlas_status": item.get("atlas_status"),
+        "atlas_error": item.get("atlas_error"),
         "limitations": [
             "Experimental research segmentation; not a medical diagnosis.",
             "Mask volume is not a clinical measurement.",
