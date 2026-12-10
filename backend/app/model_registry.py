@@ -4,11 +4,11 @@ from app.inference import configured_checkpoint
 
 
 def inventory():
+    import os
     entries = [
-        ("segmentation", "3D U-Net", "binary_whole_tumor", configured_checkpoint(), "cuda", ["FLAIR NIfTI"]),
+        ("segmentation", "3D U-Net", "binary_whole_tumor", configured_checkpoint(), os.environ.get("NEUROSCOPE_SEGMENTATION_DEVICE", "auto"), ["FLAIR NIfTI"]),
         ("classification", "EfficientNet-B0", "mri_2d_four_class", configured_classifier(), None, ["PNG", "JPEG"]),
     ]
-    import os
     result = []
     for key, architecture, task, path, device, formats in entries:
         try:
