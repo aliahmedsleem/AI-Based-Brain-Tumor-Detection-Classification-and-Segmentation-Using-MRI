@@ -436,7 +436,7 @@ function App() {
     setError('')
     try {
       const response = await fetch(`/api/studies/${encodeURIComponent(studyId)}/ai/segment?modality=flair`, { method: 'POST' })
-      const body = await parseApiResponse(response, 'Research segmentation failed')
+      const body = await parseApiResponse(response, 'Research segmentation or automatic atlas registration failed')
       Object.values(sliceRequests.current).forEach(controller => controller?.abort())
       setResult(previous => previous?.study_id === studyId
         ? { ...previous, previews: body.previews, slice_indices: body.slice_indices } : previous)
@@ -517,7 +517,7 @@ function App() {
             {referenceResult && <p role="status">Dice: {referenceResult.metrics.dice.toFixed(4)} · Precision: {referenceResult.metrics.precision.toFixed(4)} · Recall: {referenceResult.metrics.recall.toFixed(4)}. Click Refresh Report to include these results.</p>}
           </div>
           <div className="preprocess-panel">
-            <h3>Anatomical Atlas Localization — Advanced Research</h3>
+            <h3>Optional manual atlas override — Advanced Research</h3>
             <p>Requires an externally registered and visually verified anatomical atlas resampled to this MRI grid. Do not upload an unregistered template atlas. No anatomical result is generated without these prerequisites.</p>
             <label>Registered atlas NIfTI <input type="file" accept=".nii,.gz" onChange={e => { setAtlasFile(e.target.files?.[0] || null); setAtlasReviewed(false) }} /></label>
             <label>Load atlas mapping JSON file <input type="file" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; if (f) { try { const raw = JSON.parse(await f.text()); setAtlasMapping(JSON.stringify(raw.mapping || raw, null, 2)); setAtlasReviewed(false) } catch { setAtlasMapping(""); setReportError("Invalid atlas mapping JSON") } } }} /></label>
@@ -572,15 +572,16 @@ function App() {
             <p className="report-footnote">Bounding-box extent is not a clinical maximum diameter. Scanner/world coordinates do not independently establish a brain lobe or laterality.</p>
             <h4>Atlas-Estimated Anatomical Location</h4>
             {reportData.anatomical_localization ? <>
-              <p><b>Atlas coverage:</b> {(reportData.anatomical_localization.coverage_fraction * 100).toFixed(1)}% of predicted mask. Registration QA: user-attested, not independently verified.</p>
+              <p><b>Atlas coverage:</b> {(reportData.anatomical_localization.coverage_fraction * 100).toFixed(1)}% of predicted mask. Registration QA: {reportData.anatomical_localization.registration_qa || "unreviewed"}.</p>
               <p><b>Highest mapped overlap:</b> {reportData.anatomical_localization.lobes.length ? `${reportData.anatomical_localization.lobes[0].hemisphere} ${reportData.anatomical_localization.lobes[0].lobe} (${(reportData.anatomical_localization.lobes[0].fraction_of_predicted_mask * 100).toFixed(1)}% of mask)` : "Not determined"} — research estimate, not confirmed location.</p>
               <p><b>Estimated dominant lobe:</b> {reportData.anatomical_localization.dominant_lobe ? `${reportData.anatomical_localization.dominant_lobe.hemisphere} ${reportData.anatomical_localization.dominant_lobe.lobe} (${(reportData.anatomical_localization.dominant_lobe_fraction * 100).toFixed(1)}% of predicted mask)` : "Not determined — insufficient atlas coverage or no dominant mapped lobe"}</p>
               <p><b>Unmapped region:</b> {(reportData.anatomical_localization.unmapped_fraction * 100).toFixed(1)}% of predicted mask.</p>
               <ul>{reportData.anatomical_localization.lobes.map((region:any) =>
                 <li key={`${region.hemisphere}-${region.lobe}`}>{region.hemisphere} {region.lobe}: {(region.fraction_of_predicted_mask * 100).toFixed(1)}% of predicted mask</li>
               )}</ul>
+              {reportData.anatomical_localization.qc_images && <details><summary>Automatic registration QC (unreviewed)</summary>{Object.entries(reportData.anatomical_localization.qc_images as Record<string,string>).map(([plane,src]) => <figure key={plane}><img style={{width:"100%"}} src={src} alt={plane + " registration QC"}/><figcaption>{plane}: source, aligned template, atlas boundary</figcaption></figure>)}</details>}
               <p className="report-footnote">Atlas-based estimates depend on registration and atlas definitions; not independently verified or clinically validated.</p>
-            </> : <p>Not available — registered anatomical atlas has not been supplied and verified.</p>}
+            </> : <p>Automatic localization unavailable: {reportData.atlas_error || "No localization result for this study."}</p>}
             <h4>Reference Mask Verification</h4>
             {reportData.ground_truth_comparison ? <p>
               Dice: {reportData.ground_truth_comparison.dice.toFixed(4)} · Precision: {reportData.ground_truth_comparison.precision.toFixed(4)} · Recall: {reportData.ground_truth_comparison.recall.toFixed(4)}
