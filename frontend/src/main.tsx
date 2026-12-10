@@ -444,6 +444,14 @@ function App() {
       setReportData(null)
       setReferenceResult(null)
       setShowOverlay(true)
+      setReportBusy(true)
+      setReportError("")
+      try {
+        const reportResponse = await fetch(`/api/studies/${encodeURIComponent(studyId)}/ai/report`)
+        setReportData(await parseApiResponse(reportResponse, "Report generation failed"))
+      } catch (err) { setReportError(err instanceof Error ? err.message : "Report generation failed") }
+      finally { setReportBusy(false) }
+      setPage("Reports")
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Research segmentation failed')
     } finally {
@@ -492,41 +500,18 @@ function App() {
         <div className="avatar" aria-label="Research user">R</div>
       </header>
       {page === 'Model Registry' ? <ModelRegistryPanel/> : page === 'Model Performance' ? <ModelPerformancePanel/> : page === '2D Classification' ? <ClassificationPanel/> : page === 'Reports' ? <section className="panel report-page">
-        <div className="panel-heading"><div><h2>Research Segmentation Report</h2>
-          <p>Session-based experimental MRI analysis. No clinical interpretation or persistent patient records.</p></div>
+        <div className="panel-heading"><div><h2>MRI Analysis Report</h2>
+          <p>Automatically generated for the current MRI study.</p></div>
           <span className="tag">Research only</span></div>
         {!result || !segmentation ? <div className="study-empty">
           <FileText size={34}/><p>No completed segmentation in the active session. Run FLAIR research segmentation first.</p>
           <button className="primary" onClick={() => setPage('MRI Analysis')}>Open MRI Analysis</button>
         </div> : <>
           <div className="study-actions report-actions">
-            <button className="primary" disabled={reportBusy} onClick={loadResearchReport}>
-              {reportBusy ? 'Loading…' : reportData ? 'Refresh Report' : 'Generate Research Report'}
-            </button>
-            <button className="secondary" disabled={!reportData} onClick={() => window.print()}>Print / Save as PDF</button>
-            <button className="secondary" onClick={exportReport}>Download JSON</button>
-            <button className="secondary" onClick={exportMask}>Download NIfTI Mask</button>
-          </div>
-          <div className="preprocess-panel">
-            <h3>Ground Truth Verification (optional)</h3>
-            <p>Upload the corresponding BraTS *_seg.nii.gz for the same case. The system verifies shape and spatial affine before comparing whole-tumor masks.</p>
-            <input type="file" accept=".nii,.gz" onChange={e => setReferenceFile(e.target.files?.[0] || null)} />
-            <button className="secondary" disabled={!referenceFile || referenceBusy} onClick={compareReference}>
-              {referenceBusy ? 'Comparing…' : 'Compare with Ground Truth'}
-            </button>
-            {referenceResult && <p role="status">Dice: {referenceResult.metrics.dice.toFixed(4)} · Precision: {referenceResult.metrics.precision.toFixed(4)} · Recall: {referenceResult.metrics.recall.toFixed(4)}. Click Refresh Report to include these results.</p>}
-          </div>
-          <div className="preprocess-panel">
-            <h3>Optional manual atlas override — Advanced Research</h3>
-            <p>Requires an externally registered and visually verified anatomical atlas resampled to this MRI grid. Do not upload an unregistered template atlas. No anatomical result is generated without these prerequisites.</p>
-            <label>Registered atlas NIfTI <input type="file" accept=".nii,.gz" onChange={e => { setAtlasFile(e.target.files?.[0] || null); setAtlasReviewed(false) }} /></label>
-            <label>Load atlas mapping JSON file <input type="file" accept=".json,application/json" onChange={async e => { const f = e.target.files?.[0]; if (f) { try { const raw = JSON.parse(await f.text()); setAtlasMapping(JSON.stringify(raw.mapping || raw, null, 2)); setAtlasReviewed(false) } catch { setAtlasMapping(""); setReportError("Invalid atlas mapping JSON") } } }} /></label>
-            <label>Atlas label mapping JSON (for example: {"{"}"10":{"{"}"lobe":"frontal","hemisphere":"Left"{"}"}{"}"})
-              <textarea rows={4} value={atlasMapping} onChange={e => setAtlasMapping(e.target.value)} placeholder='{"10":{"lobe":"frontal","hemisphere":"Left"}}' />
-            </label>
-            <label><input type="checkbox" checked={atlasReviewed} onChange={e => setAtlasReviewed(e.target.checked)} /> I confirm the atlas-to-MRI registration was visually reviewed and its label definitions are verified.</label>
-            <button className="secondary" disabled={!atlasFile || !atlasReviewed || !atlasMapping.trim() || atlasBusy} onClick={localizeAtlas}>{atlasBusy ? 'Computing overlap…' : 'Calculate Atlas Overlap'}</button>
-            {atlasResult && <p role="status">Atlas coverage: {(atlasResult.coverage_fraction * 100).toFixed(1)}%. {atlasResult.lobes.map((region:any) => `${region.hemisphere} ${region.lobe}: ${(region.fraction_of_predicted_mask * 100).toFixed(1)}%`).join(' · ') || 'No mapped regions above reporting cutoff'}. Requires specialist confirmation.</p>}
+            <button className="primary" disabled={!reportData || reportBusy} onClick={() => { if(result) window.location.assign(`/api/studies/${encodeURIComponent(result.study_id)}/ai/report.pdf`) }}>Download PDF Report</button>
+            <button className="secondary" onClick={() => setPage('MRI Analysis')}>Back to MRI Analysis</button>
+            {reportBusy && <p role="status">Preparing report…</p>}
+            {!reportData && !reportBusy && <button className="secondary" onClick={loadResearchReport}>Retry report</button>}
           </div>
           {reportError && <p className="error" role="alert">{reportError}</p>}
           {reportData && <article className="report-document clinical-research-print">
