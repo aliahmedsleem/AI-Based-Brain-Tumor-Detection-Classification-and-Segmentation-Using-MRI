@@ -7,7 +7,7 @@ Research software only. Not a medical device, diagnostic tool or treatment-plann
 | Component | Implementation | Validation status |
 | --- | --- | --- |
 | MRI viewer | NIfTI, axial/coronal/sagittal views | Local verification required |
-| Segmentation | 3D MONAI U-Net, FLAIR, CUDA | External local checkpoint required |
+| Segmentation | 3D MONAI U-Net, FLAIR, CPU or CUDA | External local checkpoint required |
 | Classification | EfficientNet-B0, four image classes | Training and independent evaluation required |
 | Measurements | Mask volume, bounding box, centroid | Research estimates |
 | Localization | Registered atlas overlap | Requires verified registration and label mapping |
@@ -24,7 +24,7 @@ The server keeps one temporary study in memory, with a 600-second idle expiratio
 
 ## Windows setup
 
-Use Python 3.12, Node.js 22, Git and a compatible NVIDIA CUDA environment.
+Use Python 3.12, Node.js 22, Git and optionally a compatible NVIDIA CUDA environment.
 Preserve the existing isolated training environment if available. Install compatible PyTorch, torchvision and MONAI builds separately according to their official installation instructions; do not blindly replace an existing working CUDA installation.
 
 From repository root:
@@ -54,7 +54,7 @@ powershell -ExecutionPolicy Bypass -File .\start_neuroscope.ps1
 The launcher opens http://127.0.0.1:5173/ and uses API port 8000.
 Missing checkpoints produce warnings; the viewer can run without inference weights.
 Optional parameters: -Python, -Segmentation, -Classifier, -ClassifierDevice (cpu/cuda/auto).
-The classifier defaults to CPU to conserve GPU memory. The segmentation model requires CUDA and remains cached during the server process.
+The classifier defaults to CPU to conserve GPU memory. Segmentation automatically selects CUDA or CPU, caches the model, and stitches sliding-window predictions in CPU memory. Override with -SegmentationDevice cpu or cuda. CPU inference may be slow; GPU training remains recommended.
 
 ## Training
 
