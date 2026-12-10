@@ -305,6 +305,15 @@ def segmentation_report(study_id: str):
     }
 
 
+@app.get("/api/studies/{study_id}/ai/report.pdf")
+def download_report_pdf(study_id: str):
+    from app.report_pdf import render_pdf
+    payload = render_pdf(segmentation_report(study_id))
+    return Response(content=payload, media_type="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="neuroscope_mri_report.pdf"',
+                             "Cache-Control": "no-store"})
+
+
 @app.get("/api/studies/{study_id}/ai/mask.nii.gz")
 def export_mask_nifti(study_id: str):
     """Export binary mask with canonical voxel-to-world affine from uploaded MRI."""
