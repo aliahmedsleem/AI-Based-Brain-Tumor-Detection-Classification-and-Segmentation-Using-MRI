@@ -89,17 +89,24 @@ def main():
     parser.add_argument("--epochs", type=int, default=15)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--pretrained", action="store_true")
+    parser.add_argument("--freeze-backbone", action="store_true")
+    parser.add_argument("--cpu-threads", type=int, default=2)
     parser.add_argument("--image-level", action="store_true", help="Explicit exploratory mode without verified patient IDs")
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1:
         parser.error("epochs and batch size must be positive")
+    if args.cpu_threads < 1 or (args.freeze_backbone and not args.pretrained):
+        parser.error("Positive CPU threads and pretrained weights required for frozen backbone")
+    torch.set_num_threads(args.cpu_threads)
     random.seed(42)
     torch.manual_seed(42)
     groups = read_manifest(args.manifest, image_level=args.image_level)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     loaders = {s: DataLoader(MRIImages(rows), batch_size=args.batch_size, shuffle=s == "train") for s, rows in groups.items()}
     model = build_model(args.pretrained).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
+    if args.freeze_backbone:
+        model.features.requires_grad_(False)
+    optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=1e-4)
     counts = torch.bincount(torch.tensor([y for _, y in groups["train"]]), minlength=4).float()
     criterion = nn.CrossEntropyLoss(weight=(counts.sum() / (4 * counts)).to(device))
     output = Path(args.output)
@@ -110,15 +117,19 @@ def main():
     best = -1.0
     for epoch in range(args.epochs):
         model.train()
+        if args.freeze_backbone:
+            model.features.eval()
         loss_sum = 0.0
         sample_count = 0
-        for images, labels in loaders["train"]:
+        for step, (images, labels) in enumerate(loaders["train"], 1):
             optimizer.zero_grad()
             loss = criterion(model(images.to(device)), labels.to(device))
             loss.backward()
             optimizer.step()
             loss_sum += float(loss.detach()) * len(labels)
             sample_count += len(labels)
+            if step % 50 == 0 or step == len(loaders["train"]):
+                print(f"Epoch {epoch+1}/{args.epochs} | Batch {step}/{len(loaders['train'])} | Loss {loss_sum/sample_count:.4f}", flush=True)
         score, matrix = evaluate(model, loaders["validation"], device)
         print(f"Epoch {epoch+1}: validation macro F1={score:.4f}", flush=True)
         history.append({'epoch': epoch + 1, 'train_batch_weighted_loss': loss_sum / sample_count, 'validation_macro_f1': score, 'validation_confusion_matrix': matrix})
@@ -149,7 +160,7 @@ def main():
         "per_class": {label: {"precision": float(precision[i]), "recall": float(recall[i]), "f1": float(f1[i]), "support": int(m.sum(1)[i])} for i, label in enumerate(CLASSES)},
         "best_validation_macro_f1": best,
         "epochs": args.epochs, "batch_size": args.batch_size, "pretrained": args.pretrained,
-        "seed": 42,
+        "seed": 42, "freeze_backbone": args.freeze_backbone, "cpu_threads": args.cpu_threads,
     }
     output.with_suffix(".metrics.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
